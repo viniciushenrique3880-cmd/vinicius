@@ -1,92 +1,133 @@
-name: RDP
+name: win 11 + tailscale + Download.bat script 
 
 on:
   workflow_dispatch:
 
 jobs:
-  vm:
-    runs-on: windows-latest
-    timeout-minutes: 360
+  secure-rdp:
+    runs-on: windows-2022
+    timeout-minutes: 350
+
     steps:
-      - name: Restore Saved Files & Browser Profile
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            C:\MeusArquivos
-            C:\Users\runneradmin\AppData\Local\Microsoft\Edge\User Data
-          key: win-vm-data-${{ github.run_id }}
-          restore-keys: |
-            win-vm-data-
-
-      - name: Create Persistent Folder
-        shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path C:\MeusArquivos
-
-      - name: Enable RDP, Low Latency & Max Gamer Optimization
-        shell: pwsh
+      - name: Configure Core RDP Settings
         run: |
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
-          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
-          powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61
-          powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61
-          netsh int tcp set global autotuninglevel=normal
-          netsh int tcp set global ecncapability=enabled
-          netsh int tcp set global timestamps=disabled
-          Get-NetAdapter | ForEach-Object { Set-NetIPInterface -InterfaceIndex $_.ifIndex -WeakHostSend Enabled -WeakHostReceive Enabled -ErrorAction SilentlyContinue }
-          New-Item -Path 'HKCU:\Software\Microsoft\GameBar' -Force | Out-Null
-          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\GameBar' -Name "AllowAutoGameMode" -Value 1
-          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\GameBar' -Name "AutoGameModeEnabled" -Value 1
-          Set-ItemProperty -Path 'HKCU:\System\GameConfigStore' -Name "GameDVR_Enabled" -Value 0
-          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name "HwSchMode" -Value 2
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name "SystemResponsiveness" -Value 0
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' -Name "NetworkThrottlingIndex" -Value 4294967295
-          New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' -Force | Out-Null
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' -Name "GPU Priority" -Value 8
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' -Name "Priority" -Value 6
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' -Name "Scheduling Category" -Value "High"
-          Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name "Win32PrioritySeparation" -Value 38
-          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Explorer\VisualEffects' -Name "VisualFXSetting" -Value 2
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -Name "fEnableRemoteFXAdvancedRemoteApp" -Value 1
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -Name "bEnumerateHWBeforeSW" -Value 1
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -Name "MaxCompressionLevel" -Value 2
-          Stop-Service -Name "SysMain","DiagTrack","WSearch","XboxGipSvc","XblAuthManager","XblGameSave" -Force -ErrorAction SilentlyContinue
-          Set-Service -Name "SysMain","DiagTrack","WSearch" -StartupType Disabled -ErrorAction SilentlyContinue
+          # Enable Remote Desktop and disable Network Level Authentication (if needed)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                             -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "SecurityLayer" -Value 0 -Force
 
-      - name: Install & Optimize Edge, Store & Extra Apps
-        shell: pwsh
+          # Remove any existing rule with the same name to avoid duplication
+          netsh advfirewall firewall delete rule name="RDP-Tailscale"
+         
+          # For testing, allow any incoming connection on port 3389
+          netsh advfirewall firewall add rule name="RDP-Tailscale" `
+            dir=in action=allow protocol=TCP localport=3389
+
+          # (Optional) Restart the Remote Desktop service to ensure changes take effect
+          Restart-Service -Name TermService -Force
+
+      - name: Create RDP User with Fixed Password
         run: |
-          winget install --id Microsoft.Edge -e --silent --accept-source-agreements --accept-package-agreements
-          winget install --id Microsoft.WindowsStore -e --silent --accept-source-agreements --accept-package-agreements --ErrorAction SilentlyContinue
-          Get-AppxPackage -AllUsers Microsoft.WindowsStore | Foreach-Object { Add-AppxPackage -DisableDevelopmentMode -Register "$($_.InstallLocation)\AppXManifest.xml" -ErrorAction SilentlyContinue }
-          New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name "HardwareAccelerationModeEnabled" -Value 1
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name "StartupBoostEnabled" -Value 1
-          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name "BackgroundModeEnabled" -Value 0
+          $password = "MR.English2008"
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          if (-not (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue)) {
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
+          }
+          Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP"
+         
+          echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
+         
+          if (-not (Get-LocalUser -Name "RDP")) {
+              Write-Error "User creation failed"
+              exit 1
+          }
 
-      - name: Install & Start Tailscale
-        shell: pwsh
-        env:
-          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
+      - name: Install Tailscale
         run: |
-          winget install --id Tailscale.Tailscale -e --silent --accept-source-agreements --accept-package-agreements
-          $env:Path += ";C:\Program Files\Tailscale"
-          tailscale up --authkey=$env:TS_AUTHKEY --hostname=gh-win-vm
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+         
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
 
-      - name: Keep Session Alive (5h50m)
-        shell: pwsh
-        run: Start-Sleep -Seconds 21000
+      - name: Establish Tailscale Connection
+        run: |
+          # Bring up Tailscale with the provided auth key and set a unique hostname
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTHKEY }} --hostname=gh-runner-$env:GITHUB_RUN_ID
+         
+          # Wait for Tailscale to assign an IP
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 10) {
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              Start-Sleep -Seconds 5
+              $retries++
+          }
+         
+          if (-not $tsIP) {
+              Write-Error "Tailscale IP not assigned. Exiting."
+              exit 1
+          }
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+     
+      - name: Verify RDP Accessibility
+        run: |
+          Write-Host "Tailscale IP: $env:TAILSCALE_IP"
+         
+          # Test connectivity using Test-NetConnection against the Tailscale IP on port 3389
+          $testResult = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
+          if (-not $testResult.TcpTestSucceeded) {
+              Write-Error "TCP connection to RDP port 3389 failed"
+              exit 1
+          }
+          Write-Host "TCP connectivity successful!"
 
-      - name: Save Files & Browser Profile Before Shutdown
-        if: always()
-        shell: pwsh
-        run: Stop-Process -Name "msedge" -Force -ErrorAction SilentlyContinue
+      - name: Maintain Connection + Watch RDP User
+        run: |
+          Write-Host "`n=== RDP ACCESS ==="
+          Write-Host "Address: $env:TAILSCALE_IP"
+          Write-Host "Username: RDP"
+          Write-Host "Password: $(echo $env:RDP_CREDS)"
+          Write-Host "==================`n"
 
-      - name: Upload Cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            C:\MeusArquivos
-            C:\Users\runneradmin\AppData\Local\Microsoft\Edge\User Data
-          key: win-vm-data-${{ github.run_id }}
-          
+          $rdpProfile = "C:\Users\RDP"
+          $startupPath = "$rdpProfile\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"
+          $downloadUrl = "https://gitlab.com/MR.English2008/pcme_rdp/-/raw/main/Downloads.bat"
+          $downloadPath = "$startupPath\Downloads.bat"
+
+          while ($true) {
+              if (Test-Path $rdpProfile) {
+                  try {
+                      if (-not (Test-Path $startupPath)) {
+                          New-Item -ItemType Directory -Path $startupPath -Force | Out-Null
+                      }
+
+                      Invoke-WebRequest -Uri $downloadUrl -OutFile $downloadPath -UseBasicParsing
+                      Write-Host "✅ Downloads.bat copied to $downloadPath"
+
+                      # Run the batch file for the first time
+                      cmd /c $downloadPath
+                      Write-Host "✅ Downloads.bat executed successfully"
+                      break
+                  }
+                  catch {
+                      Write-Host "❌ Error copying or executing Downloads.bat: $($_.Exception.Message)"
+                      break
+                  }
+              }
+              else {
+                  Write-Host "[$(Get-Date)] Waiting for RDP profile to be created..."
+                  Start-Sleep -Seconds 30
+              }
+          }
+
+          # Keep runner alive
+          while ($true) {
+              Write-Host "[$(Get-Date)] RDP Active - Use Ctrl+C in workflow to terminate"
+              Start-Sleep -Seconds 300
+          }
